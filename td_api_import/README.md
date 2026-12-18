@@ -1,4 +1,4 @@
-# td_gam_api_import
+# td_api_import
 
 任意の REST API（JSON・GET）から取得したデータを Treasure Data のテーブルへ取り込む **汎用 Workflow** です。
 `td_123formbuilder_import` と同じ設計（プリフライト → テーブル作成 → 取り込み）で、
@@ -22,8 +22,8 @@ API・テーブル・取り込み方法を `config/params.yml` だけで切り�
 ## 構成
 
 ```
-td_gam_api_import/
-├── td_gam_api_import.dig        # エントリポイント（create_tables → preflight → import）
+td_api_import/
+├── td_api_import.dig        # エントリポイント（create_tables → preflight → import）
 ├── config/
 │   └── params.yml           # 設定（取り込み先・API・targets）
 ├── pyscript/

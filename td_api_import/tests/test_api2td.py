@@ -1,6 +1,6 @@
 """Offline tests for api2td. No network and no Treasure Data access.
 
-Run from the td_gam_api_import/ directory:  pytest -q
+Run from the td_api_import/ directory:  pytest -q
 """
 import json
 import sys
