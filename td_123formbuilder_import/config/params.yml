@@ -2,12 +2,36 @@ td:
   # 必ず実際の取り込み先DBに変更（DBは事前に作成してください）
   database: your_database_name
 
-# Pythonが書き込み・件数照合に使うTD APIのリージョン（アカウントのリージョンと一致させる）
-#   US: api.treasuredata.com / Tokyo: api.treasuredata.co.jp
-#   EU: api.eu01.treasuredata.com / Korea: api.ap02.treasuredata.com
-# td_ddl> はTD Workflowが自動で自アカウントのリージョンを使うため、ここでは指定しない
-# （td.endpoint に別リージョンを書くと td_ddl> がそのリージョンへ接続してしまう）
-td_api_server: api.treasuredata.com
+# TDのAPIリージョン。auto = APIキーが通るリージョンを自動判定（推奨）
+#   固定する場合: api.treasuredata.com (US) / api.treasuredata.co.jp (Tokyo)
+#                 api.eu01.treasuredata.com (EU) / api.ap02.treasuredata.com (Korea)
+td_api_server: auto
 
 # 123FormBuilder EUアカウントは https://eu-api.123formbuilder.com/v2
 formbuilder_base_url: https://api.123formbuilder.com/v2
+
+# 取り込み対象（グループ未使用なら groups: false）
+targets:
+  forms: true
+  groups: false
+  users: true
+  submissions: true
+
+# false = 123FormBuilderから取得して件数をログに出すだけ（TDへ書き込まない）
+write_enabled: true
+
+# incremental = フォームごとに取込済みの最大submission_idより新しい回答だけ追記（推奨）
+# full        = 毎回全件を追記（重複します。初回の作り直し用）
+submissions_mode: incremental
+
+# フォームの項目定義（forms/{id}/fields）も取得する
+include_form_fields: true
+
+# APIの1ページ件数（最大1000）
+per_page: 1000
+
+# submissionsをTDへ書き込む単位（フォーム単位でまとめ、この件数を超えたら書き込み）
+flush_records: 20000
+
+# 一部のフォームだけ失敗した場合: true = 他のデータは書き込んだうえでタスクを失敗にする
+fail_on_partial_error: true
