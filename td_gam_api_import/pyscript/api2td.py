@@ -1,6 +1,6 @@
 """Generic REST API (JSON, GET) -> Treasure Data importer (api2td).
 
-Called from td_api_import.dig through py>:
+Called from td_gam_api_import.dig through py>:
 - preflight(targets, api): checks the TD region and database for this workflow's account,
   reads the first page of every enabled target, and logs column names and counts only.
 - import_target(target_name, target, api): reads all pages of one target and writes them
@@ -606,7 +606,7 @@ def preflight(targets=None, api=None, **_ignored):
 def import_target(target_name=None, target=None, api=None, **_ignored):
     cfg = settings()
     if not target_name or not isinstance(target, dict):
-        raise RuntimeError("import_target needs target_name and target (see td_api_import.dig)")
+        raise RuntimeError("import_target needs target_name and target (see td_gam_api_import.dig)")
     validate_target(target_name, target)
     table = target_table(target_name, target)
     run_id = uuid4().hex
