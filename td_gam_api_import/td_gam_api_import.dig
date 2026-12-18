@@ -1,0 +1,93 @@
+timezone: Asia/Tokyo
+
+_export:
+  !include : config/params.yml
+
+#schedule:
+#  daily>: "04:00:00"
+
+# 1. 取り込み先テーブルを用意（既存なら維持）。WFを実行するアカウントに作成される。
+#    各テーブルの <table>_tmp は入れ替え（swap）用の作業テーブル。
++create_tables:
+  td_ddl>:
+  database: ${td.database}
+  create_tables: [gam_line_items, gam_line_items_tmp, gam_orders, gam_orders_tmp, gam_line_item_daily, gam_line_item_daily_tmp]
+
+# 2. 事前チェック: TDリージョン / OAuth（リフレッシュトークン）/ ネットワークのタイムゾーン /
+#    サンプル取得 / 昨日分のレポート形式チェック（ログには件数と形式のみ。値は出力しない）
++preflight:
+  py>: pyscript.gam2td.preflight
+  docker:
+    image: "treasuredata/customscript-python:3.12.11-td4"
+  gam: ${gam}
+  targets: ${targets}
+  _env:
+    GAM_CLIENT_ID: ${secret:gam_client_id}
+    GAM_CLIENT_SECRET: ${secret:gam_client_secret}
+    GAM_REFRESH_TOKEN: ${secret:gam_refresh_token}
+    TD_API_KEY: ${secret:td.apikey}
+    TD_DATABASE: ${td.database}
+    TD_API_SERVER: ${td_api_server}
+    WRITE_ENABLED: ${write_enabled}
+    FLUSH_RECORDS: ${flush_records}
+
+# 3. リソースを1つずつ直列に取得して書き込む（レポートは並列に走らせない）。
+#    失敗したリソースは既存テーブルを変更しない（swap の前に止まる）。
++import:
+  _parallel: false
+  _error:
+    echo>: "IMPORT_FAILED. Search the task log for IMPORT_FAILED. Session ${session_id}"
+
+  +line_items:
+    if>: ${targets.line_items}
+    _do:
+      py>: pyscript.gam2td.import_resource
+      resource: line_items
+      gam: ${gam}
+      docker:
+        image: "treasuredata/customscript-python:3.12.11-td4"
+      _env:
+        GAM_CLIENT_ID: ${secret:gam_client_id}
+        GAM_CLIENT_SECRET: ${secret:gam_client_secret}
+        GAM_REFRESH_TOKEN: ${secret:gam_refresh_token}
+        TD_API_KEY: ${secret:td.apikey}
+        TD_DATABASE: ${td.database}
+        TD_API_SERVER: ${td_api_server}
+        WRITE_ENABLED: ${write_enabled}
+        FLUSH_RECORDS: ${flush_records}
+
+  +orders:
+    if>: ${targets.orders}
+    _do:
+      py>: pyscript.gam2td.import_resource
+      resource: orders
+      gam: ${gam}
+      docker:
+        image: "treasuredata/customscript-python:3.12.11-td4"
+      _env:
+        GAM_CLIENT_ID: ${secret:gam_client_id}
+        GAM_CLIENT_SECRET: ${secret:gam_client_secret}
+        GAM_REFRESH_TOKEN: ${secret:gam_refresh_token}
+        TD_API_KEY: ${secret:td.apikey}
+        TD_DATABASE: ${td.database}
+        TD_API_SERVER: ${td_api_server}
+        WRITE_ENABLED: ${write_enabled}
+        FLUSH_RECORDS: ${flush_records}
+
+  +line_item_daily:
+    if>: ${targets.line_item_daily}
+    _do:
+      py>: pyscript.gam2td.import_resource
+      resource: line_item_daily
+      gam: ${gam}
+      docker:
+        image: "treasuredata/customscript-python:3.12.11-td4"
+      _env:
+        GAM_CLIENT_ID: ${secret:gam_client_id}
+        GAM_CLIENT_SECRET: ${secret:gam_client_secret}
+        GAM_REFRESH_TOKEN: ${secret:gam_refresh_token}
+        TD_API_KEY: ${secret:td.apikey}
+        TD_DATABASE: ${td.database}
+        TD_API_SERVER: ${td_api_server}
+        WRITE_ENABLED: ${write_enabled}
+        FLUSH_RECORDS: ${flush_records}
