@@ -27,8 +27,9 @@ submissions_mode: incremental
 # フォームの項目定義（forms/{id}/fields）も取得する
 include_form_fields: true
 
-# APIの1ページ件数（最大1000）
-per_page: 1000
+# APIの1ページ件数（API既定値100・最大1000）。大きいとHTTP 500になるアカウントがあるため100推奨。
+# 5xxが続く場合は自動で半分（最小10）にして同じ位置から再開する
+per_page: 100
 
 # submissionsをTDへ書き込む単位（フォーム単位でまとめ、この件数を超えたら書き込み）
 flush_records: 20000

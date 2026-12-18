@@ -251,3 +251,42 @@ def test_secrets_redacted(monkeypatch):
     monkeypatch.setenv("FORMBUILDER_PASSWORD", "s3cret")
     assert "s3cret" not in fb2td.redact("x s3cret y JWT=abc")
     assert "abc" not in fb2td.redact("JWT=abc")
+
+
+def test_persistent_500_on_large_page_halves_per_page_and_reads_all():
+    """Reproduces the field failure: GET /forms with a large per_page -> HTTP 500."""
+    all_forms = [{"id": i} for i in range(1, 402)]  # 401 forms
+
+    def route(params):
+        size, p = int(params["per_page"]), int(params["page"])
+        if size >= 100:
+            return Resp(500)
+        chunk = all_forms[(p - 1) * size:p * size]
+        return Resp(200, page(chunk, p, -(-len(all_forms) // size)))
+    fb = client({"forms": route}, per_page=1000)
+    ids = [f["id"] for f in fb.items("forms")]
+    assert ids == list(range(1, 402))
+    assert fb.per_page < 100
+
+
+def test_500_mid_pagination_resumes_without_duplicates_or_gaps():
+    all_items = [{"id": i} for i in range(1, 101)]
+    state = {"failed": False}
+
+    def route(params):
+        size, p = int(params["per_page"]), int(params["page"])
+        if size == 25 and p == 3 and not state["failed"]:
+            state["failed"] = True
+        if size == 25 and p >= 3:
+            return Resp(500)
+        chunk = all_items[(p - 1) * size:p * size]
+        return Resp(200, page(chunk, p, -(-len(all_items) // size)))
+    fb = client({"x": route}, per_page=25)
+    assert [i["id"] for i in fb.items("x")] == list(range(1, 101))
+
+
+def test_4xx_is_not_page_size_retried():
+    fb = client({"forms": lambda p: Resp(403, {"error": {"message": "no"}})}, per_page=100)
+    with pytest.raises(RuntimeError, match="403"):
+        list(fb.items("forms"))
+    assert sum(1 for c in fb.session.log if c[1] == "forms") == 1
