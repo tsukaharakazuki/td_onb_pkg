@@ -1,0 +1,60 @@
+# 汎用API取り込み（td_api_import）の設定。
+# 取り込み先・API・取得方法はこのファイルだけで決まります（dig / pyscript は変更不要）。
+
+td:
+  # 取り込み先DB（事前に作成してください）
+  database: your_database_name
+
+# TDのAPIリージョン。auto = APIキーが通るリージョンを自動判定（推奨）
+#   固定する場合: https://api.treasuredata.com (US) / https://api.treasuredata.co.jp (Tokyo)
+#                 https://api.eu01.treasuredata.com (EU) / https://api.ap02.treasuredata.com (Korea)
+td_api_server: auto
+
+# false = APIから取得して件数と列名をログに出すだけ（TDへは書き込まない）
+write_enabled: true
+
+# TDへ書き込む1バッチの最大件数（超えた分は次のバッチになる）
+flush_records: 20000
+
+api:
+  # https:// で始まるベースURL。targets の path はこの後ろに付きます
+  base_url: https://jsonplaceholder.typicode.com
+
+  # 認証。秘密情報は Secret の api_secret に登録します（認証なしでも api_secret の登録は必要）
+  auth:
+    type: none              # none | bearer | header | query | basic
+    # type: header の場合:  header_name: X-API-Key     （api_secret を指定ヘッダーに入れる）
+    # type: query の場合:   query_param: api_key       （api_secret をクエリパラメータに入れる）
+    # type: basic の場合:   username: "your_user_id"   （パスワードは api_secret）
+
+  timeout_seconds: 60
+  # 追加の固定ヘッダー（秘密情報は書かないこと）
+  headers: {}
+
+# 取り込み対象。enabled: true のものだけ処理します（上から順に直列で実行）
+targets:
+  users:
+    enabled: true
+    path: /users              # api.base_url の後ろに付くパス
+    records_path: ""          # レスポンス内でリストがある場所。トップがリストなら ""。例: data / result.items
+    params: {}                # 毎回付けるクエリパラメータ
+    pagination:
+      type: none              # none | page | offset | cursor | link_header（下記 README 参照）
+    table: api_sample_users   # 取り込み先テーブル名（小文字・数字・_）
+    write_mode: replace       # replace = 毎回スナップショットを入れ替え / append = 毎回追記
+    column_map: {}            # 列名の付け替え。例: {"会員ID": "member_id"}
+
+  posts:
+    enabled: false
+    path: /posts
+    records_path: ""
+    params: {}
+    pagination:               # ページ番号方式の例（_page / _limit）
+      type: page
+      page_param: _page
+      size_param: _limit
+      size: 10
+      start: 1
+    table: api_sample_posts
+    write_mode: append
+    column_map: {}

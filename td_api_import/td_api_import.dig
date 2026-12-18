@@ -1,0 +1,64 @@
+timezone: Asia/Tokyo
+
+_export:
+  !include : config/params.yml
+
+#schedule:
+#  daily>: "03:00:00"
+
+# 1. 取り込み先テーブルを用意（既存なら維持）。WFを実行するアカウントに作成される。
+#    replace 用の <table>_tmp も作る（スナップショット入れ替えの作業用）。
++create_tables:
+  for_each>:
+    param: ${Object.keys(targets)}
+  _do:
+    if>: ${targets[param].enabled}
+    _do:
+      +create:
+        td_ddl>:
+        database: ${td.database}
+        create_tables: ["${targets[param].table}", "${targets[param].table}_tmp"]
+
+# 2. 事前チェック: TDリージョン自動判定 / APIキーが同じアカウントか / API到達性
+#    （ログには列名と件数のみ。値は出力しない）
++preflight:
+  py>: pyscript.api2td.preflight
+  docker:
+    image: "treasuredata/customscript-python:3.12.11-td4"
+  targets: ${targets}
+  api: ${api}
+  _env:
+    API_SECRET: ${secret:api_secret}
+    TD_API_KEY: ${secret:td.apikey}
+    TD_DATABASE: ${td.database}
+    TD_API_SERVER: ${td_api_server}
+    WRITE_ENABLED: ${write_enabled}
+    FLUSH_RECORDS: ${flush_records}
+
+# 3. ターゲットを1つずつ直列に取得して書き込む（APIへの同時接続を避ける）。
+#    失敗したターゲットは既存テーブルを変更しない（replace は swap の前に止まる）。
++import:
+  _parallel: false
+  _error:
+    echo>: "IMPORT_FAILED. Search the task log for IMPORT_FAILED. Session ${session_id}"
+
+  +targets:
+    for_each>:
+      param: ${Object.keys(targets)}
+    _do:
+      if>: ${targets[param].enabled}
+      _do:
+        +fetch_write:
+          py>: pyscript.api2td.import_target
+          docker:
+            image: "treasuredata/customscript-python:3.12.11-td4"
+          target_name: ${param}
+          target: ${targets[param]}
+          api: ${api}
+          _env:
+            API_SECRET: ${secret:api_secret}
+            TD_API_KEY: ${secret:td.apikey}
+            TD_DATABASE: ${td.database}
+            TD_API_SERVER: ${td_api_server}
+            WRITE_ENABLED: ${write_enabled}
+            FLUSH_RECORDS: ${flush_records}
