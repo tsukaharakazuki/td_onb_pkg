@@ -34,6 +34,7 @@ TD_ENDPOINTS = (
 FB_BASE_URLS = ("https://api.123formbuilder.com/v2", "https://eu-api.123formbuilder.com/v2")
 RETRY_STATUSES = (429, 500, 502, 503, 504)
 GET_ATTEMPTS = 4
+MIN_PER_PAGE = 10  # persistent 5xx -> halve per_page down to this size
 INT64_MIN, INT64_MAX = -(2 ** 63), 2 ** 63 - 1
 
 # column -> "int" | "str". Columns are written in this order with these types.
@@ -153,7 +154,7 @@ def settings():
         "fb_username": env("FORMBUILDER_USERNAME", required=True),
         "fb_password": env("FORMBUILDER_PASSWORD", required=True),
         "fb_base_url": base_url,
-        "per_page": env_int("PER_PAGE", 1000, 1, 1000),
+        "per_page": env_int("PER_PAGE", 100, MIN_PER_PAGE, 1000),
         "flush_records": env_int("FLUSH_RECORDS", 20000, 1, 1000000),
         "submissions_mode": mode,
         "include_form_fields": env_bool("INCLUDE_FORM_FIELDS", True),
@@ -209,8 +210,14 @@ def resolve_td_endpoint(api_key, database, configured, expect_tables=(), http=No
 
 
 # --------------------------------------------------------------- 123FormBuilder API
+class ApiHttpError(RuntimeError):
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
 class FormBuilderClient:
-    def __init__(self, username, password, base_url, per_page=1000, session=None, sleep=time.sleep):
+    def __init__(self, username, password, base_url, per_page=100, session=None, sleep=time.sleep):
         if session is None:
             import requests
             session = requests.Session()
@@ -283,30 +290,50 @@ class FormBuilderClient:
                     wait = min(float(retry_after), 60.0) if retry_after else 2.0 ** attempt
                 except ValueError:
                     wait = 2.0 ** attempt
-                log(f"FB_RETRY {endpoint} HTTP {status} wait={wait:.0f}s ({attempt}/{GET_ATTEMPTS - 1})")
+                where = f" page={params.get('page')} per_page={params.get('per_page')}" \
+                    if "page" in params else ""
+                log(f"FB_RETRY {endpoint}{where} HTTP {status} wait={wait:.0f}s "
+                    f"({attempt}/{GET_ATTEMPTS - 1})")
                 self.sleep(wait)
                 continue
             if not 200 <= status < 300:
-                raise RuntimeError(f"123FormBuilder {endpoint}: HTTP {status}")
+                raise ApiHttpError(f"123FormBuilder {endpoint}: HTTP {status}", status)
             return self._payload(response, endpoint)
 
     def pages(self, endpoint, **params):
-        """Yield list pages. Stops on total_pages, an empty/short page, or a repeated page."""
-        page, previous = 1, None
+        """Yield list pages. Stops on total_pages, an empty/short page, or a repeated page.
+
+        Some accounts return HTTP 500 for large pages (e.g. forms with per_page=1000).
+        On a persistent 5xx the page size is halved and reading resumes at the same
+        offset; records already yielded are skipped by id.
+        """
+        page, size, seen = 1, self.per_page, set()
         while True:
-            payload = self.get(endpoint, page=page, per_page=self.per_page, **params)
+            try:
+                payload = self.get(endpoint, page=page, per_page=size, **params)
+            except ApiHttpError as exc:
+                if exc.status < 500 or size <= MIN_PER_PAGE:
+                    raise
+                offset = (page - 1) * size
+                size = max(MIN_PER_PAGE, size // 2)
+                page = offset // size + 1
+                self.per_page = min(self.per_page, size)  # later endpoints start smaller
+                log(f"FB_PAGE_SIZE {endpoint}: HTTP {exc.status}; retry with per_page={size} page={page}")
+                continue
             data = payload.get("data")
             if data is None or data == {}:
                 data = []
             if not isinstance(data, list):
                 raise RuntimeError(f"123FormBuilder {endpoint}: expected a list in data")
             items = [item for item in data if isinstance(item, dict)]
-            ids = tuple(str(item.get("id")) for item in items)
-            if items and ids == previous:
-                log(f"FB_WARN {endpoint}: page {page} repeats page {page - 1}; stopping")
+            ids = [str(item.get("id")) for item in items]
+            fresh = [item for item, key in zip(items, ids) if item.get("id") is None or key not in seen]
+            if items and not fresh:
+                log(f"FB_WARN {endpoint}: page {page} has only already-read records; stopping")
                 return
-            if items:
-                yield items
+            seen.update(ids)
+            if fresh:
+                yield fresh
             pagination = (payload.get("meta") or {}).get("pagination") or {}
             total_pages = to_int(pagination.get("total_pages"))
             if not items:
@@ -314,11 +341,11 @@ class FormBuilderClient:
             if total_pages is not None:
                 if page >= total_pages:
                     return
-            elif len(items) < self.per_page:
+            elif len(items) < size:
                 return
             if page >= 100000:
                 raise RuntimeError(f"123FormBuilder {endpoint}: pagination safety limit")
-            previous, page = ids, page + 1
+            page += 1
 
     def items(self, endpoint, **params):
         for items in self.pages(endpoint, **params):

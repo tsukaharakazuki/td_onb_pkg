@@ -34,6 +34,7 @@
 - 1フォームが失敗しても他のフォームは書き込み、最後にタスクを失敗させる（`fail_on_partial_error`）。
 - 列はテーブルごとに固定スキーマ（int / string）。APIの全項目は `raw_json` にも保存。回答本文は `content_json`。
 - 429・5xx・通信エラーは最大3回再試行、401は1回だけ再ログイン。ログインそのものは再試行しない（ロック回避）。
+- 1ページ件数は既定100。大きいページでHTTP 500が続く場合は件数を半分（最小10）にして同じ位置から再開する（ログ `FB_PAGE_SIZE`）。実環境で `per_page=1000` の `GET /forms` が500になる事例を確認済み。
 - `write_enabled: false` で **TDへ書き込まずAPI取得件数だけ確認** できる。
 - ランタイムで `pip install` しない（`customscript-python:3.12.11-td4` 同梱の requests / pandas / pytd を使用）。
 
