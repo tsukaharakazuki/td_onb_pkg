@@ -1,88 +1,83 @@
-# td_123formbuilder_import
+# td_123formbuilder_import (v2)
 
-123FormBuilder API v2からフォーム・グループ・ユーザー・投稿をTreasure Dataへ取り込むWorkflow。
+123FormBuilder API v2 のフォーム・グループ・ユーザー・回答を Treasure Data へ取り込む Workflow。
+旧版（v1）で「APIは動くのにTDにデータが1件も入らない」問題を受けて、全体設計を見直した版です。
 
-## 2026-11-25 修正
+## v1で0件になっていた原因（設計上の問題）
 
-従来版はpytdのimport失敗・TD書込失敗・APIの部分失敗を握りつぶし、`+store_*`の固定文を表示していました。修正版は固定成功メッセージとstdoutへのデータ退避を廃止しています。
+| # | 問題 | 結果 |
+|---|---|---|
+| 1 | Python側のTD書込先 `td_api_server` が **US固定の初期値**。`td_ddl>` は自アカウントのリージョンに自動でテーブルを作る | Tokyoアカウントでは「空テーブルはできる・APIも動く・最後の書込だけ401で失敗」→ 0件 |
+| 2 | `td.apikey` が別アカウントのキーでも検知しない | 別アカウント側へ書込 or 失敗。WFのアカウントには0件 |
+| 3 | **全件をメモリに集めてから最後に1回だけ書込** | 1フォームの403、429の再試行切れ、形式不一致、タイムアウト、OOMのどれか1つで全体が0件 |
+| 4 | 形式チェックが厳格（idなし・空ページ・ページ重複で例外） | APIの軽微な揺れで全体失敗 |
+| 5 | 取得0件を「失敗」扱い（groups未使用だと毎回失敗） | 後続が止まる |
+| 6 | 毎回 `pip install`（イメージに既にある pandas を別版で上書き） | 起動遅延・依存崩れのリスク |
+| 7 | 全件append | 再実行のたびに重複 |
+| 8 | JWT期限切れの再ログインなし | 長時間実行の途中で401 |
 
-1. `td_ddl>`で対象テーブルを事前作成（既存なら維持）。DB自体は事前作成が必要。
-2. Custom Script内で`requirements.txt`をインストールしてから、requests・pytd・pandasをimport。
-3. 公開Swaggerどおり`POST /token`のqueryでログインし、GET時に`JWT` queryを指定。
-4. APIから全データを取得。途中のエラーは伝播し、取得完了前にはTDへ書き込まない。
-5. `bulk_import`のappendでTDへ保存。
-6. `import_run_id`と`time`で今回分の件数をSELECTし、取得件数と一致した場合だけ`IMPORT_SUCCESS`を表示。
+## v2の設計
 
-実行イメージは`treasuredata/customscript-python:3.12.11-td4`。スケジュールは無効のままです。
-
-## 設定（最初に確認）
-
-`config/params.yml`を編集してください。`-p`による実行時上書きは使いません。
-
-```yaml
-td:
-  database: 実際の取り込み先DB
-td_api_server: api.treasuredata.com  # US。Tokyoはapi.treasuredata.co.jp
-formbuilder_base_url: https://api.123formbuilder.com/v2
+```
++create_tables   td_ddl> で4テーブルを作成（既存は維持）
++preflight       ① APIキーが通るTDリージョンを自動判定（td_api_server: auto）
+                 ② td_ddl>が作ったテーブルがそのキーで見える＝同一アカウントか確認
+                 ③ 123FormBuilderにログインしフォーム件数を取得
++import          forms → groups → users → submissions（params.ymlのtargetsで選択）
 ```
 
-- `td_api_server`はPython（書き込み・件数照合）が使うTD APIです。**WFを登録するアカウントのリージョンと一致させてください。** 不一致の場合は認証エラーでWFが失敗します。
-- `td_ddl>`はTD Workflowが自アカウントのリージョンを自動で使います。`td.endpoint`は設定しないでください（設定すると`td_ddl>`の接続先も変わります）。
-- 123FormBuilder EUは`https://eu-api.123formbuilder.com/v2`。
-- Secrets: `formbuilder_username` / `formbuilder_password` / **`td.apikey`**（`td_apikey`ではない）。ファイルに値を記載しないでください。
-- `td.apikey`には、テーブル作成・bulk import・検証用Trino SELECTの権限が必要です。
-- Secretsは各`py>`の`_env`に直接展開します。
+| テーブル | 書込方式 |
+|---|---|
+| formbuilder_forms / groups / users | **スナップショット置換**：`<table>_tmp` に全件ロード → 件数照合 → swap。前回分は `<table>_tmp` に残る |
+| formbuilder_submissions | **増分追記**：フォームごとに取込済みの最大 `submission_id` より新しい回答だけ追記。フォーム単位で一括書込するため、途中失敗しても次回は続きから（重複なし） |
 
-## 構成
+- 1フォームが失敗しても他のフォームは書き込み、最後にタスクを失敗させる（`fail_on_partial_error`）。
+- 列はテーブルごとに固定スキーマ（int / string）。APIの全項目は `raw_json` にも保存。回答本文は `content_json`。
+- 429・5xx・通信エラーは最大3回再試行、401は1回だけ再ログイン。ログインそのものは再試行しない（ロック回避）。
+- `write_enabled: false` で **TDへ書き込まずAPI取得件数だけ確認** できる。
+- ランタイムで `pip install` しない（`customscript-python:3.12.11-td4` 同梱の requests / pandas / pytd を使用）。
 
-- `td_forms.dig` → `formbuilder_forms`
-- `td_groups.dig` → `formbuilder_groups`
-- `td_users.dig` → `formbuilder_users`
-- `td_submissions.dig` → `formbuilder_submissions`
-- `pyscript/common.py`: 依存関係導入・API通信・TD書込・件数照合
-- `pyscript/*_fetcher.py`: リソース別の取得処理
-- `tests/test_import.py`: 外部通信なしのモックテスト
-- `tdx.json`: pushするプロジェクト名
+## 設定
 
-## ログの判定
+`config/params.yml`
 
-```text
-IMPORT_START target=your_db.formbuilder_groups fetched=10 run_id=...
-IMPORT_SUCCESS target=your_db.formbuilder_groups fetched=10 verified=10 run_id=...
+- `td.database`：取り込み先DB（事前作成）
+- `td_api_server: auto`（推奨）。固定も可
+- `formbuilder_base_url`：EUアカウントは `https://eu-api.123formbuilder.com/v2`
+- `targets`：取り込むリソース
+
+Secrets（プロジェクトに登録）：`formbuilder_username` / `formbuilder_password` / `td.apikey`
+`td.apikey` は **このWFを動かすTDアカウント** の、DBへの書込とTrino SELECTができるキー。
+
+## ログの見方
+
+```
+TD_ENDPOINT https://api.treasuredata.co.jp (database 'xxx' found)
+PREFLIGHT_OK td_endpoint=... forms_total=12 write_enabled=True
+IMPORT_START resource=submissions ...
+FB_FORM 123 new_submissions=40
+TD_WRITE_OK xxx.formbuilder_submissions rows=40 batch=1
+IMPORT_DONE resource=submissions fetched=40 written=40 failures=0
 ```
 
-- 成功は`IMPORT_SUCCESS`で判定します。`IMPORT_FAILED`ならWFも失敗します。
-- 取り込み対象全体が0件の場合は明示的に失敗させます。元データが本当に0件か、権限により見えないかを確認してください。投稿0件のフォームが混在する場合は、そのフォームだけをスキップし、他のフォームの取得を続けます。グループを使っていないアカウントでは`td_groups`は毎回0件で失敗するため、実行対象から外してください。
-- 123FormBuilder APIのGETは、429・5xx・通信エラー時に最大3回まで再試行します（`Retry-After`を尊重、最大60秒）。ログインは、アカウントロックを避けるため再試行しません。
-- HTTP/APIエラーはステータスを表示し、認証情報付きURLやレスポンス全文・回答データはログへ出しません。
-- 件数照合は最大6回（不一致時10秒待機）。各回でtimeを指定した小範囲SELECTを実行し、TDのクエリ負荷・費用が発生します。
-- **書込完了後に検証が失敗する場合もあります。再実行前に`run_id`の取込済データを確認してください。** 全件appendなので、無条件の再実行は重複します。
+- `PREFLIGHT_FAILED`：メッセージどおりにキー・DB・123FormBuilder認証を修正
+- `IMPORT_EMPTY`：APIが0件を返した（APIユーザーの閲覧権限を確認）。テーブルは変更しない
+- `IMPORT_PARTIAL_ERROR`：失敗したフォームと理由。それ以外は書込済み
 
-## データ形式と旧版との差分
+## 導入手順（v1から）
 
-- `time`: 取得処理後のUNIX秒（投稿日時ではありません）。pytd自体もtime省略時に自動付与しますが、本WFでは検証用に明示。
-- `extracted_at`: UTCのISO日時。旧版のNULLを修正。
-- `import_run_id`: 1回のロードを識別するUUID。検証で使用。
-- NULLを含む整数はpandasのfloat推論を避け、符号付き64bit整数として保持。64bitを超える整数・精度損失を起こす混合型は文字列として保持します。
-- パスワード等の認証情報は前後の空白も変更せず使用します。
-- APIのキー名はTDの列名規則（小文字・数字・`_`）に合わせて変換します（例: `createdAt`→`created_at`）。元データの`time`・`extracted_at`・`import_run_id`は`source_`付きの列名へ改名します。変換後に列名が重複した場合だけ失敗します。
-- 型が混在する列（数値と文字列など）は文字列で保存し、NULLはNULLのまま保持します。
-- APIのトップレベル項目は維持し、配列・オブジェクトは**JSON文字列**で格納。旧版の`json_normalize`によるドット付き列の展開は行いません。既存BI等で旧列を参照していた場合は移行が必要です。既存データの削除はしません。
-- Groups APIの`data.forms`、Fields APIの`data.controls.data`を公式のレスポンス構造に合わせて読み取ります。
-- Usersは仕様にある`GET /users`のみ使用。未定義の`GET /user`・`GET /users/{id}`を廃止。推測の`user_type`ではなく`user_parent`等の返却値を維持。
-- Submissionsは`submission_data`（全体JSON）、`submission_content`（APIのcontent）、`submission_date`を保存。回答項目の列展開はしません。取得不能なフォーム作成・更新日時の旧NULL列は生成しません。`form_status`はAPIの`active`値です。
+1. `config/params.yml` を設定し、フォルダ一式を `tdx wf push`（プロジェクト名は `tdx.json`）。v1の `td_forms.dig` 等は使わない。
+2. まず `write_enabled: false` で実行 → `IMPORT_DONE fetched=` で取得件数を確認。
+3. `write_enabled: true` に戻して実行 → `TD_WRITE_OK` と件数を確認。
+4. v1が既に `formbuilder_*` テーブルへ書込済みで列型が違う場合は、テーブル名を変えるか空にしてから実行。
+5. 問題なければ `schedule` を有効化。
 
-**すべて全件取得＋追記のままです。** 増分化・洗い替えは本修正に含みません。大量データは全件をメモリに保持するため分割設計が別途必要です。
+## 制約
 
-## 反映・検証
+- 回答の**編集・削除**は増分では拾えない。必要なら `submissions_mode: full` で作り直し。
+- `start_submission_id` がAPIで400になる場合は、全件取得＋ローカルで新規分だけ抽出に自動で切り替える。
+- 検証：オフラインのモックテスト（`tests/`、pytd 2.2.0のmsgpack変換を含む）と YAML 構文チェックのみ。実API・実TDでの動作は未確認。
 
-修正版は`.dig`だけでなく**フォルダ一式**をアップロードしてください。
-
-- フォルダを指定した`tdx wf push`等で反映。アカウント/profileは切り替えないでください。
-- WF実行はdry-runで対象を確認し、人の承認後に実行してください。
-- この修正の検証はモックと静的チェックのみ。実API・TD上の成功は未確認です。
-- 通知メールは未実装です（`_error`はログ表示のみ）。
-
-参照: https://www.123formbuilder.com/developer/api-v2/ および同ページの公開Swagger（swagger-4.json、2024/01掲載）。
+参照：https://www.123formbuilder.com/developer/api-v2/（公開Swagger swagger-4.json）
 
 Generated with Treasure Work.

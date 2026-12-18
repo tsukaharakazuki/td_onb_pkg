@@ -1,1 +1,1 @@
-"""123FormBuilder to Treasure Data workflow package."""
+"""123FormBuilder to Treasure Data workflow package (v2)."""

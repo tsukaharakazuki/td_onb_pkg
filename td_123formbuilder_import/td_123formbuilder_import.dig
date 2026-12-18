@@ -1,0 +1,109 @@
+timezone: Asia/Tokyo
+
+_export:
+  !include : config/params.yml
+
+#schedule:
+#  daily>: "03:00:00"
+
+# 1. 取り込み先テーブルを用意（既存なら維持）。WFを実行するアカウントに作成される。
++create_tables:
+  td_ddl>:
+  database: ${td.database}
+  create_tables: [formbuilder_forms, formbuilder_groups, formbuilder_users, formbuilder_submissions]
+
+# 2. 事前チェック: TDリージョン自動判定 / APIキーが同じアカウントか / 123FormBuilderログイン
++preflight:
+  py>: pyscript.fb2td.preflight
+  docker:
+    image: "treasuredata/customscript-python:3.12.11-td4"
+  _env:
+    FORMBUILDER_USERNAME: ${secret:formbuilder_username}
+    FORMBUILDER_PASSWORD: ${secret:formbuilder_password}
+    FORMBUILDER_BASE_URL: ${formbuilder_base_url}
+    TD_API_KEY: ${secret:td.apikey}
+    TD_DATABASE: ${td.database}
+    TD_API_SERVER: ${td_api_server}
+    WRITE_ENABLED: ${write_enabled}
+
+# 3. リソース別に順番に取り込み（APIの同時接続を避けるため直列）。
+#    フォーム単位の失敗は他フォームを書き込んでからタスク失敗、タスク失敗時は後続を止める。
++import:
+  _parallel: false
+  _error:
+    echo>: "IMPORT_FAILED. Search the task log for IMPORT_FAILED / IMPORT_PARTIAL_ERROR. Session ${session_id}"
+
+  +forms:
+    if>: ${targets.forms}
+    _do:
+      py>: pyscript.fb2td.import_resource
+      resource: forms
+      docker:
+        image: "treasuredata/customscript-python:3.12.11-td4"
+      _env:
+        FORMBUILDER_USERNAME: ${secret:formbuilder_username}
+        FORMBUILDER_PASSWORD: ${secret:formbuilder_password}
+        FORMBUILDER_BASE_URL: ${formbuilder_base_url}
+        TD_API_KEY: ${secret:td.apikey}
+        TD_DATABASE: ${td.database}
+        TD_API_SERVER: ${td_api_server}
+        WRITE_ENABLED: ${write_enabled}
+        INCLUDE_FORM_FIELDS: ${include_form_fields}
+        PER_PAGE: ${per_page}
+        FAIL_ON_PARTIAL_ERROR: ${fail_on_partial_error}
+
+  +groups:
+    if>: ${targets.groups}
+    _do:
+      py>: pyscript.fb2td.import_resource
+      resource: groups
+      docker:
+        image: "treasuredata/customscript-python:3.12.11-td4"
+      _env:
+        FORMBUILDER_USERNAME: ${secret:formbuilder_username}
+        FORMBUILDER_PASSWORD: ${secret:formbuilder_password}
+        FORMBUILDER_BASE_URL: ${formbuilder_base_url}
+        TD_API_KEY: ${secret:td.apikey}
+        TD_DATABASE: ${td.database}
+        TD_API_SERVER: ${td_api_server}
+        WRITE_ENABLED: ${write_enabled}
+        PER_PAGE: ${per_page}
+        FAIL_ON_PARTIAL_ERROR: ${fail_on_partial_error}
+
+  +users:
+    if>: ${targets.users}
+    _do:
+      py>: pyscript.fb2td.import_resource
+      resource: users
+      docker:
+        image: "treasuredata/customscript-python:3.12.11-td4"
+      _env:
+        FORMBUILDER_USERNAME: ${secret:formbuilder_username}
+        FORMBUILDER_PASSWORD: ${secret:formbuilder_password}
+        FORMBUILDER_BASE_URL: ${formbuilder_base_url}
+        TD_API_KEY: ${secret:td.apikey}
+        TD_DATABASE: ${td.database}
+        TD_API_SERVER: ${td_api_server}
+        WRITE_ENABLED: ${write_enabled}
+        PER_PAGE: ${per_page}
+        FAIL_ON_PARTIAL_ERROR: ${fail_on_partial_error}
+
+  +submissions:
+    if>: ${targets.submissions}
+    _do:
+      py>: pyscript.fb2td.import_resource
+      resource: submissions
+      docker:
+        image: "treasuredata/customscript-python:3.12.11-td4"
+      _env:
+        FORMBUILDER_USERNAME: ${secret:formbuilder_username}
+        FORMBUILDER_PASSWORD: ${secret:formbuilder_password}
+        FORMBUILDER_BASE_URL: ${formbuilder_base_url}
+        TD_API_KEY: ${secret:td.apikey}
+        TD_DATABASE: ${td.database}
+        TD_API_SERVER: ${td_api_server}
+        WRITE_ENABLED: ${write_enabled}
+        SUBMISSIONS_MODE: ${submissions_mode}
+        PER_PAGE: ${per_page}
+        FLUSH_RECORDS: ${flush_records}
+        FAIL_ON_PARTIAL_ERROR: ${fail_on_partial_error}

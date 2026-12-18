@@ -1,3 +1,0 @@
-requests==2.32.5
-pytd==2.2.0
-pandas==2.3.3
