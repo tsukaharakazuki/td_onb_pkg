@@ -1,0 +1,39 @@
+# Google Ad Manager（GAM）取り込み（td_gam_api_import）の設定。
+# 取り込み先テーブルは固定（gam_line_items / gam_orders / gam_line_item_daily）。
+
+td:
+  # 取り込み先DB（事前に作成してください）
+  database: your_database_name
+
+# TDのAPIリージョン。auto = APIキーが通るリージョンを自動判定（推奨）
+td_api_server: auto
+
+# false = GAMから取得して件数と列名をログに出すだけ（TDへは書き込まない）
+write_enabled: true
+
+# TDへ書き込む1バッチの最大件数
+flush_records: 20000
+
+gam:
+  # Ad Manager のネットワークコード（数字）。GAM 管理画面の「ネットワーク」で確認できます
+  network_code: "your_network_code"
+
+  # Google Cloud プロジェクトID（Ad Manager API を有効化したもの）。x-goog-user-project として送ります
+  gcp_project_id: "your-gcp-project-id"
+
+  # 空 = ネットワークのタイムゾーンを自動取得（推奨）。値を入れる場合はネットワークと一致させてください
+  report_timezone: ""
+
+  # ライン アイテム一覧に、アーカイブ済みのものを含めるか（true 推奨：日別データとの結合に必要）
+  include_archived_line_items: true
+
+  daily:
+    # 日別レポートの期間（相対指定）。例: YESTERDAY / LAST_30_DAYS / LAST_365_DAYS / ALL_AVAILABLE
+    # テーブルはこの期間の全件で毎回入れ替わります。期間を変えると、新しいレポートが1つ増えます（API では削除不可）
+    relative_range: LAST_365_DAYS
+
+# 取り込むリソース。true のものだけ処理します（直列実行）
+targets:
+  line_items: true        # ライン アイテム（ステータス・レート・目標・注文ID）→ gam_line_items
+  orders: true            # 注文（配信数・クリック・視認数の合計）→ gam_orders
+  line_item_daily: true   # ライン アイテム別・日別（インプレッション・クリック・視認）→ gam_line_item_daily
